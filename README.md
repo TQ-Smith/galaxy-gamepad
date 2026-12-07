@@ -22,6 +22,14 @@ state is read from Galaxy's API on the session you are already logged into.
 - **Execution is controller-shaped.** The pad is weak at authoring and strong at
   running things. Navigate, set parameters, press Run, feel the result.
 
+## Controls at a glance
+
+`LB`/`RB` or `LT`/`RT` cycle the four panels, the left stick moves focus, `A`
+dispatches a genuine click, `B` goes back, and the Guide button returns to the
+Galaxy home page. Hold `X` and flick the **left stick** for the panel's radial
+menu. Every binding has a keyboard equivalent — full table in
+[`extension/README.md`](extension/README.md).
+
 ## Install
 
 **Userscript** — install Tampermonkey or Violentmonkey, create a new script,
@@ -62,11 +70,12 @@ npm install
 npm test
 ```
 
-16 assertions run the script in jsdom against a synthetic Galaxy DOM built from
+21 assertions run the script in jsdom against a synthetic Galaxy DOM built from
 the same `data-description` attributes: overlay injection, focus navigation,
 real click dispatch, radial routing to the correct target, the typing guard,
-the pause toggle, the selector doctor, and the job-state → haptics path
-including baseline suppression, back-off, and the signed-out case.
+the pause toggle, the selector doctor, pad discovery at a non-zero slot,
+panel cycling via analog triggers, and the job-state → haptics path including
+baseline suppression, back-off, and the signed-out case.
 
 Not verified: behaviour against the live Galaxy page. jsdom has no layout
 engine, so geometric focus ordering runs on synthesised rectangles, and the

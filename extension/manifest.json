@@ -3,6 +3,10 @@
   "name": "Galaxy Gamepad",
   "version": "0.1.0",
   "description": "Operate the Galaxy web interface with a game controller.",
+  "host_permissions": [
+    "https://usegalaxy.org/*",
+    "https://galaxy-main.usegalaxy.org/*"
+  ],
   "content_scripts": [
     {
       "matches": [
@@ -12,5 +16,11 @@
       "js": ["galaxy-gamepad.user.js"],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "galaxy-gamepad@tq-smith.github.io",
+      "strict_min_version": "127.0"
+    }
+  }
 }

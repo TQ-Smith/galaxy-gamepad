@@ -124,10 +124,29 @@ const PATTERNS = {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let padIndex = 0;
+
+// Never trust a remembered index. Browsers place a pad at whatever slot is
+// free — a controller plugged in before page load, or sharing the machine with
+// another HID device, routinely lands at index 1..3, and `gamepadconnected`
+// does not always arrive (it is suppressed when the page had no gesture yet,
+// and is missed entirely if the script loads after the event). Scanning every
+// slot each poll makes "plugged in but nothing happens" impossible.
+function activePad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : null;
+  if (!pads) return null;
+  let fallback = null;
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i];
+    if (!p || p.connected === false) continue;
+    if (p.mapping === 'standard') { padIndex = i; return p; }
+    if (!fallback) { fallback = p; padIndex = i; }
+  }
+  return fallback;
+}
+
 async function rumble(name) {
   if (!S.haptics) return;
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  const pad = pads && pads[padIndex];
+  const pad = activePad();
   const act = pad && (pad.vibrationActuator || (pad.hapticActuators || [])[0]);
   if (!act || !act.playEffect) return;
   for (const [dur, strong, weak] of PATTERNS[name] || PATTERNS.tick) {
@@ -143,10 +162,16 @@ async function rumble(name) {
 
 // -------------------------------------------------------------------- input
 const B = { A:0, B:1, X:2, Y:3, LB:4, RB:5, LT:6, RT:7, VIEW:8, MENU:9,
-            L3:10, R3:11, UP:12, DOWN:13, LEFT:14, RIGHT:15 };
+            L3:10, R3:11, UP:12, DOWN:13, LEFT:14, RIGHT:15, HOME:16 };
+
+// Navigation funnelled through one object so it can be driven in tests.
+const NAV = {
+  go(url) { location.href = url; },
+  back() { history.back(); },
+};
 const KEYMAP = {
   KeyJ: B.A, KeyK: B.B, KeyL: B.X, KeyI: B.Y, KeyQ: B.LB, KeyE: B.RB,
-  KeyU: B.LT, KeyO: B.RT, Backquote: B.VIEW, Backslash: B.MENU,
+  KeyU: B.LT, KeyO: B.RT, Backquote: B.VIEW, Backslash: B.MENU, KeyG: B.HOME,
   KeyW: 'ly-', KeyS: 'ly+', KeyA: 'lx-', KeyD: 'lx+',
   ArrowUp: 'ry-', ArrowDown: 'ry+', ArrowLeft: 'rx-', ArrowRight: 'rx+',
 };
@@ -172,14 +197,22 @@ addEventListener('gamepadconnected', (e) => {
 addEventListener('gamepaddisconnected', () => { S.padName = null; });
 
 function readInput() {
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  const pad = pads && pads[padIndex];
+  const pad = activePad();
   const btn = {}, ax = { lx: 0, ly: 0, rx: 0, ry: 0 };
   if (pad) {
+    if (S.padName !== pad.id) {
+      S.padName = pad.id;
+      toast(`pad ${padIndex}: ${pad.id.slice(0, 32)}`);
+    }
     for (const k in B) btn[B[k]] = !!(pad.buttons[B[k]] && pad.buttons[B[k]].pressed);
     ax.lx = pad.axes[0] || 0; ax.ly = pad.axes[1] || 0;
     ax.rx = pad.axes[2] || 0; ax.ry = pad.axes[3] || 0;
-    if (!S.padName) S.padName = pad.id;
+    // Triggers are analog: on some platform/browser combinations they report a
+    // value without ever setting .pressed.
+    if (pad.buttons[B.LT] && pad.buttons[B.LT].value > 0.5) btn[B.LT] = true;
+    if (pad.buttons[B.RT] && pad.buttons[B.RT].value > 0.5) btn[B.RT] = true;
+  } else if (S.padName) {
+    S.padName = null;
   }
   if (!isTyping()) {
     for (const code in keys) {
@@ -264,8 +297,9 @@ function paintRing() {
   ring.style.width = (r.width + 6) + 'px'; ring.style.height = (r.height + 6) + 'px';
 }
 
-const HUD_KEYS = [['LS', 'move'], ['A', 'activate'], ['B', 'back'], ['X', 'wheel'],
-                  ['Y', 'expand'], ['LB/RB', 'region'], ['LT', 'peek'], ['View', 'doctor']];
+const HUD_KEYS = [['LS', 'move'], ['A', 'activate'], ['B', 'back'], ['X', 'wheel+LS'],
+                  ['Y', 'expand'], ['LB/RB/LT/RT', 'panel'], ['Guide', 'home'],
+                  ['View', 'doctor']];
 function paintHud() {
   const reg = REGIONS[S.region];
   const t = S.items[S.index];
@@ -312,13 +346,14 @@ function move(d) {
   rumble('nudge');
 }
 function cycleRegion(d) {
-  for (let k = 0; k < REGIONS.length; k++) {
-    S.region = (S.region + d + REGIONS.length) % REGIONS.length;
-    refreshItems(false);
-    if (S.items.length) break;
-  }
+  // Always advance exactly one panel. Skipping empty panels used to strand the
+  // user: if every other panel happened to be empty, the button did nothing.
+  S.region = (S.region + d + REGIONS.length) % REGIONS.length;
+  refreshItems(false);
   S.index = 0;
-  toast(REGIONS[S.region].label);
+  const reg = REGIONS[S.region];
+  toast(S.items.length ? reg.label : `${reg.label} — nothing focusable here`,
+        S.items.length > 0);
   rumble('nudge');
 }
 
@@ -379,7 +414,10 @@ function wheelFor() {
   ];
 }
 function wheelPick(ax) {
-  const x = dz(ax.rx), y = dz(ax.ry);
+  // Left stick drives the wheel; the right stick stays accepted so either hand
+  // works, but the left is the documented control.
+  let x = dz(ax.lx), y = dz(ax.ly);
+  if (!x && !y) { x = dz(ax.rx); y = dz(ax.ry); }
   if (!x && !y) return -1;
   let a = Math.atan2(x, -y) * 180 / Math.PI;
   if (a < 0) a += 360;
@@ -506,8 +544,9 @@ function update(now) {
     return;
   }
 
-  if (down.RB) cycleRegion(1);
-  if (down.LB) cycleRegion(-1);
+  if (down.RB || down.RT) cycleRegion(1);
+  if (down.LB || down.LT) cycleRegion(-1);
+  if (down.HOME) { NAV.go(location.origin + '/'); return; }
 
   const v = axisStep('ly', ax.ly, now);
   if (v) move(v);
@@ -515,18 +554,15 @@ function update(now) {
   if (hstep) cycleRegion(hstep);
 
   if (down.A) activate();
-  if (down.Y) activate();                       // expand/collapse is a click too
-  if (down.B) {
-    if (panel) toggleDoctor();
-    else { const esc = document.querySelector('.modal.show .close, [data-description="confirm dialog cancel"]');
-           if (esc) esc.click(); else history.back(); }
-  }
-  if (down.LT) {                                 // peek: expand without leaving
+  if (down.Y) {                                  // peek / expand in place
     const t = S.items[S.index];
     if (t) { t.scrollIntoView({ block: 'center' }); activate(t); }
   }
-  // RT: precision modifier — reserved; currently slows auto-repeat
-  if (btn[B.RT]) { repeat.ly && (repeat.ly.next = now + REPEAT_NEXT * 3); }
+  if (down.B) {
+    // Back means back. Our own overlay closes first; otherwise leave the page.
+    if (panel) toggleDoctor();
+    else NAV.back();
+  }
 }
 
 let rafPending = false;
@@ -549,6 +585,7 @@ function boot() {
   if (booted) return;
   booted = true;
   buildOverlay();
+  host.diagnose = diagnose;          // page console: $('#galaxy-gamepad-overlay').diagnose()
   refreshItems(false);
   if (!S.items.length) cycleRegion(1);
   paintHud();
@@ -562,6 +599,33 @@ function boot() {
 if (document.readyState === 'loading') addEventListener('DOMContentLoaded', boot, { once: true });
 else boot();
 
+// Reachable from the page console even when the script runs in an extension's
+// isolated world, because the element it hangs off lives in the page DOM.
+function diagnose() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()] : [];
+  const seen = pads.map((p, i) => p && ({
+    index: i, id: p.id, mapping: p.mapping, connected: p.connected,
+    buttons: p.buttons.length, axes: p.axes.length,
+    canVibrate: !!(p.vibrationActuator && p.vibrationActuator.playEffect),
+  })).filter(Boolean);
+  return {
+    scriptRunning: true,
+    overlayInPage: !!document.getElementById('galaxy-gamepad-overlay'),
+    url: location.href,
+    padsVisibleToPage: seen.length,
+    pads: seen,
+    usingPadIndex: seen.length ? padIndex : null,
+    region: REGIONS[S.region].key,
+    focusableItems: S.items.length,
+    paused: !S.enabled,
+    hapticsEnabled: S.haptics,
+    verdict: !seen.length
+      ? 'Browser sees no gamepad. Click the page, then press a button on the pad.'
+      : !S.items.length
+        ? 'Pad detected but nothing focusable in this region — press RB to cycle.'
+        : 'Pad detected and targets found; input should be working.',
+  };
+}
 window.__galaxyGamepadApi = { S, SELECTORS, REGIONS, $one, $all, refreshItems,
-                              wheelFor, pollStates, update, boot };
+                              wheelFor, pollStates, update, boot, diagnose, activePad, NAV, cycleRegion };
 })();

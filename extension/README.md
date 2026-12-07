@@ -27,19 +27,22 @@ thing is testable without hardware.
 
 | Pad | Keyboard | Action |
 |---|---|---|
-| Left stick ▲▼ / D-pad | `W` `S` | move focus within the current region |
-| Left stick ◀▶ | `A` `D` | previous / next region |
-| LB / RB | `Q` / `E` | previous / next region |
+| Left stick ▲▼ / D-pad | `W` `S` | move focus within the current panel |
+| Left stick | `WASD` | choose a radial-menu slice while `X` is held |
+| LB / RB | `Q` / `E` | previous / next panel |
+| LT / RT | `U` / `O` | previous / next panel (same as the bumpers) |
 | A | `J` | activate — a real click on the focused element |
-| B | `K` | back: close a dialog, dismiss the doctor, else browser back |
-| X (hold) | `L` | open the region's radial menu; release on a slice to run it |
-| Y | `I` | expand / inspect the focused item |
-| Right stick | arrow keys | choose a radial slice |
-| LT (hold) | `U` | peek: scroll the focused item into view and expand it |
-| RT | `O` | precision modifier — slows auto-repeat |
-| View | `` ` `` | selector doctor (see below) |
+| B | `K` | back — closes our overlay if open, otherwise browser back |
+| X (hold) | `L` | open the panel's radial menu; release on a slice to run it |
+| Y | `I` | expand / peek the focused item in place |
+| Guide (centre) | `G` | go to the Galaxy home page |
+| View | `` ` `` | selector doctor |
 | Menu | `\` | pause / resume the pad |
 | — | `Esc` | leave a Galaxy text field and give the pad control back |
+
+Panel cycling is unconditional: a panel with nothing focusable is still entered
+and announced, so you are never stranded. Both the bumpers and the triggers do
+it, whichever your hands prefer.
 
 While the caret is in a Galaxy input or textarea the pad layer ignores the
 keyboard entirely, so typing a tool parameter works normally. `Esc` hands
@@ -59,9 +62,10 @@ focusable on the current route are skipped automatically.
 
 ### Radial menus
 
-Hold `X` and flick the right stick. Slice 0 is at 12 o'clock and is the action
-you take most often in that region. The selection **latches** — releasing the
-stick before the button keeps your choice, as a weapon wheel does. `B` cancels.
+Hold `X` and flick the **left stick**. Slice 0 is at 12 o'clock and is the
+action you take most often in that panel. The selection **latches** — releasing
+the stick before the button keeps your choice, as a weapon wheel does. `B`
+cancels. (The right stick is still accepted if you reach for it.)
 
 | Region | Slices (clockwise from 12) |
 |---|---|
@@ -129,8 +133,6 @@ first run and fix two or three entries — that workflow is the point of it.
 
 - Text entry is Galaxy's own: focus a field with the pad, then type. A
   controller-driven on-screen keyboard is not implemented.
-- `RT` is reserved as a precision modifier but currently only slows
-  auto-repeat.
 - No binding remapping UI yet; edit `KEYMAP` and the `B` index table.
 - Haptics need `GamepadHapticActuator.playEffect('dual-rumble')`: present in
   Chrome and Edge, partial in Firefox, absent in Safari. Everything else

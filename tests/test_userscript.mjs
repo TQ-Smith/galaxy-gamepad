@@ -71,12 +71,12 @@ window.scrollTo = () => {};
 
 const vibes = [];
 const gamepad = {
-  index: 0, id: 'Test Pad (STANDARD GAMEPAD)',
-  buttons: Array.from({ length: 16 }, () => ({ pressed: false })),
+  index: 0, id: 'Test Pad (STANDARD GAMEPAD)', connected: true, mapping: 'standard',
+  buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
   axes: [0, 0, 0, 0],
   vibrationActuator: { playEffect: (t, o) => { vibes.push(o.duration); return Promise.resolve(); } },
 };
-window.navigator.getGamepads = () => [gamepad];
+window.navigator.getGamepads = () => [null, null, gamepad];  // non-zero slot
 
 const clicks = [];
 window.document.addEventListener('click', (e) => {
@@ -167,11 +167,11 @@ test('radial menu routes a slice to the matching data-description target', () =>
   press('KeyL'); tick(2);                       // hold X -> wheel opens
   assert.ok(api.S.wheel, 'wheel did not open');
   assert.equal(api.S.wheel.slices[0].label, 'Expand');
-  press('ArrowDown'); tick(2);                  // ry+ -> south -> slice 4
-  assert.equal(api.S.wheel.sel, 4);
-  release('ArrowDown'); press('ArrowRight'); tick(2);
+  press('KeyS'); tick(2);                       // LEFT stick down -> south -> 4
+  assert.equal(api.S.wheel.sel, 4, 'left stick does not drive the wheel');
+  release('KeyS'); press('KeyD'); tick(2);
   assert.equal(api.S.wheel.sel, 2);             // east -> 'Edit attrs'
-  release('ArrowRight'); tick(2);
+  release('KeyD'); tick(2);
   assert.equal(api.S.wheel.sel, 2, 'selection lost when the stick recentred');
   release('KeyL'); tick(2);
   assert.ok(!api.S.wheel, 'wheel did not close');
@@ -188,9 +188,9 @@ test('centre-panel wheel slice 0 presses Galaxy\'s Run Tool button', () => {
   clicks.length = 0;
   press('KeyL'); tick(2);
   assert.equal(api.S.wheel.slices[0].label, 'RUN');
-  press('ArrowUp'); tick(2);                    // north -> slice 0
+  press('KeyW'); tick(2);                       // left stick up -> slice 0
   assert.equal(api.S.wheel.sel, 0);
-  release('ArrowUp'); release('KeyL'); tick(2);
+  release('KeyW'); release('KeyL'); tick(2);
   assert.deepEqual(clicks, ['run tool button'], `clicked ${JSON.stringify(clicks)}`);
 });
 
@@ -269,6 +269,60 @@ test('a signed-out session is reported, not silently ignored', () => {
   assert.match(t, /not signed in/);
   assert.equal(api.S.pollMs, 60000, `pollMs=${api.S.pollMs}`);
   assert.equal(vibes.length, 0, 'buzzed with no history');
+});
+
+test('a pad at a non-zero slot is found and reported', () => {
+  const p = api.activePad();
+  assert.ok(p, 'no pad found');
+  assert.equal(p.id, 'Test Pad (STANDARD GAMEPAD)');
+  const d = api.diagnose();
+  assert.equal(d.padsVisibleToPage, 1);
+  assert.equal(d.usingPadIndex, 2, `padIndex=${d.usingPadIndex}`);
+  assert.equal(d.overlayInPage, true);
+  assert.match(d.verdict, /should be working/);
+});
+
+test('B goes back rather than swallowing the press', () => {
+  const calls = [];
+  const realBack = api.NAV.back;
+  api.NAV.back = () => calls.push('back');
+  tap('KeyK');
+  assert.deepEqual(calls, ['back'], 'B did not navigate back');
+  api.NAV.back = realBack;
+});
+
+test('the guide button goes to the Galaxy home page', () => {
+  const urls = [];
+  const realGo = api.NAV.go;
+  api.NAV.go = (u) => urls.push(u);
+  gamepad.buttons[16].pressed = true; tick(2);
+  gamepad.buttons[16].pressed = false; tick(1);
+  assert.deepEqual(urls, ['https://usegalaxy.org/'], `navigated to ${urls}`);
+  api.NAV.go = realGo;
+});
+
+test('triggers cycle panels, including analog-only triggers', () => {
+  const start = api.S.region;
+  gamepad.buttons[7].value = 0.9; tick(2);       // RT as an axis, never .pressed
+  gamepad.buttons[7].value = 0; tick(1);
+  assert.equal(api.S.region, (start + 1) % api.REGIONS.length, 'RT did not advance');
+  gamepad.buttons[6].pressed = true; tick(2);    // LT as a button
+  gamepad.buttons[6].pressed = false; tick(1);
+  assert.equal(api.S.region, start, 'LT did not go back');
+});
+
+test('an empty panel can still be left', () => {
+  // Strip every region of focusable content, then confirm the panel still moves.
+  const right = document.getElementById('right');
+  const stash = right.innerHTML;
+  right.innerHTML = '';
+  const start = api.S.region;
+  const seen = new Set();
+  for (let i = 0; i < api.REGIONS.length; i++) { tap('KeyE'); seen.add(api.S.region); }
+  assert.equal(seen.size, api.REGIONS.length, 'cycling skipped panels');
+  assert.equal(api.S.region, start, 'did not return after a full cycle');
+  right.innerHTML = stash;
+  tick(2);
 });
 
 // --------------------------------------------------------------- report
