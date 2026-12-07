@@ -37,19 +37,13 @@ window.__galaxyGamepad = true;
 const SELECTORS = {
   // regions
   activityBar:    ['[data-description="activity bar"]', '#activity-bar', 'nav.activity-bar'],
-  toolPanel:      ['[data-description="panel toolbox"]', '#tool-panel', '.tool-panel'],
-  centerPanel:    ['#center', '#center-panel', 'main', '[role="main"]'],
+  toolPanel:      ['[data-description="panel toolbox"]', '#tool-panel', '.tool-panel',
+                   '[data-description="tool panel"]', '#left', 'aside'],
+  centerPanel:    ['#center', '#center-panel', 'main', '[role="main"]', '#main'],
   historyPanel:   ['[data-description="history panel"]', '#right', '.history-index',
                    '#current-history-panel'],
-  // navigable items
+  // navigable items — only where a panel has a meaningful unit of its own
   historyItems:   ['[data-hid]', '.content-item', '[data-description="content item header info"]'],
-  activityItems:  ['[data-description="activity bar"] [role="button"]',
-                   '[data-description="activity bar"] button',
-                   '[data-description="activity bar"] a'],
-  toolItems:      ['[data-description="panel toolbox"] a[href*="tool_id"]',
-                   '.toolTitle a', '[data-description="panel toolbox"] button'],
-  formFields:     ['#center input:not([type=hidden]), #center select, #center textarea, ' +
-                   '#center [role="button"], #center button'],
   // actions
   runTool:        ['[data-description="run tool button"]', 'button#execute', '#execute'],
   executeWorkflow:['[data-description="execute workflow button"]'],
@@ -74,11 +68,22 @@ const SELECTORS = {
 };
 
 const REGIONS = [
-  { key: 'history',  label: 'History',  items: 'historyItems',  root: 'historyPanel' },
-  { key: 'center',   label: 'Center',   items: 'formFields',    root: 'centerPanel' },
-  { key: 'tools',    label: 'Tools',    items: 'toolItems',     root: 'toolPanel' },
-  { key: 'activity', label: 'Activity', items: 'activityItems', root: 'activityBar' },
+  { key: 'history',  label: 'History',  root: 'historyPanel', prefer: 'historyItems' },
+  { key: 'center',   label: 'Center',   root: 'centerPanel' },
+  { key: 'tools',    label: 'Tools',    root: 'toolPanel' },
+  { key: 'activity', label: 'Activity', root: 'activityBar' },
+  { key: 'page',     label: 'Page',     root: null },      // whole document: always works
 ];
+
+// Anything a person could click or type into. Scanning for these beats naming
+// each widget: a panel that expands, a tool list that loads late, or a Galaxy
+// release that renames a class all stay navigable without a selector edit.
+const FOCUSABLE = [
+  'a[href]', 'button:not([disabled])', '[role="button"]', '[role="link"]',
+  '[role="tab"]', '[role="menuitem"]', '[role="option"]', 'summary',
+  'input:not([type="hidden"]):not([disabled])', 'select:not([disabled])',
+  'textarea:not([disabled])', '[tabindex]:not([tabindex="-1"])',
+].join(', ');
 
 // ---------------------------------------------------------------- utilities
 const $one = (key) => {
@@ -110,7 +115,7 @@ const byPosition = (a, b) => {
 // -------------------------------------------------------------------- state
 const S = {
   region: 0, index: 0, items: [], wheel: null, doctor: false, help: false,
-  toast: null, padName: null, states: new Map(), historyId: null,
+  toast: null, padName: null, states: new Map(), historyId: null, trail: [],
   pollMs: 30000, lastPoll: 0, haptics: true, enabled: true,
 };
 
@@ -297,14 +302,15 @@ function paintRing() {
   ring.style.width = (r.width + 6) + 'px'; ring.style.height = (r.height + 6) + 'px';
 }
 
-const HUD_KEYS = [['LS', 'move'], ['A', 'activate'], ['B', 'back'], ['X', 'wheel+LS'],
+const HUD_KEYS = [['LS', 'move'], ['A', 'activate'], ['B', 'back to last'], ['X', 'wheel+LS'],
                   ['Y', 'expand'], ['LB/RB/LT/RT', 'panel'], ['Guide', 'home'],
                   ['View', 'doctor']];
 function paintHud() {
   const reg = REGIONS[S.region];
   const t = S.items[S.index];
-  const name = t ? (t.getAttribute('data-description') || t.innerText || t.tagName)
-                   .trim().slice(0, 34) : 'nothing focusable';
+  const name = t ? String(t.getAttribute('data-description') || t.innerText ||
+                          t.textContent || t.tagName).trim().slice(0, 34)
+                 : 'nothing focusable';
   hud.innerHTML = '';
   const r = el('span', 'region'); r.textContent = reg.label.toUpperCase();
   const c = el('span', 'target');
@@ -327,10 +333,26 @@ function toast(msg, good) {
 }
 
 // ------------------------------------------------------------- navigation
+function collect(reg) {
+  const root = reg.root ? $one(reg.root) : document.body;
+  if (!root) return [];
+  const out = [];
+  const seen = new Set();
+  const add = (el) => { if (!seen.has(el) && visible(el)) { seen.add(el); out.push(el); } };
+  // A panel's own unit first (a history item is more useful than its buttons),
+  // then everything interactive inside it, so both are reachable.
+  if (reg.prefer) for (const sel of SELECTORS[reg.prefer] || []) {
+    const hit = root.querySelectorAll(sel);
+    if (hit.length) { hit.forEach(add); break; }
+  }
+  root.querySelectorAll(FOCUSABLE).forEach(add);
+  return out.sort(byPosition);
+}
+
 function refreshItems(keepTarget) {
   const reg = REGIONS[S.region];
   const target = keepTarget ? S.items[S.index] : null;
-  S.items = $all(reg.items).sort(byPosition);
+  S.items = collect(reg);
   if (target) {
     const i = S.items.indexOf(target);
     S.index = i >= 0 ? i : Math.min(S.index, Math.max(0, S.items.length - 1));
@@ -338,14 +360,43 @@ function refreshItems(keepTarget) {
     S.index = Math.min(S.index, Math.max(0, S.items.length - 1));
   }
 }
+// Remember where the highlight has been, so B can walk it backwards. This is
+// focus history, not browser history — B never leaves the page.
+function pushTrail() {
+  const el = S.items[S.index];
+  if (!el) return;
+  const last = S.trail[S.trail.length - 1];
+  if (last && last.el === el) return;
+  S.trail.push({ region: S.region, el });
+  if (S.trail.length > 60) S.trail.shift();
+}
+
+function popTrail() {
+  while (S.trail.length) {
+    const { region, el } = S.trail.pop();
+    if (!el.isConnected || !visible(el)) continue;   // the DOM moved on
+    S.region = region;
+    refreshItems(false);
+    const i = S.items.indexOf(el);
+    S.index = i >= 0 ? i : 0;
+    if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    rumble('nudge');
+    return true;
+  }
+  toast('no earlier selection', false);
+  return false;
+}
+
 function move(d) {
   if (!S.items.length) return;
+  pushTrail();
   S.index = (S.index + d + S.items.length) % S.items.length;
   const t = S.items[S.index];
   if (t.scrollIntoView) t.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   rumble('nudge');
 }
 function cycleRegion(d) {
+  pushTrail();
   // Always advance exactly one panel. Skipping empty panels used to strand the
   // user: if every other panel happened to be empty, the button did nothing.
   S.region = (S.region + d + REGIONS.length) % REGIONS.length;
@@ -362,6 +413,7 @@ function cycleRegion(d) {
 function activate(target) {
   const t = target || S.items[S.index];
   if (!t) { rumble('fail'); return false; }
+  pushTrail();
   if (t.focus) { try { t.focus({ preventScroll: true }); } catch (_) { t.focus(); } }
   t.click();
   rumble('tick');
@@ -559,9 +611,9 @@ function update(now) {
     if (t) { t.scrollIntoView({ block: 'center' }); activate(t); }
   }
   if (down.B) {
-    // Back means back. Our own overlay closes first; otherwise leave the page.
+    // Back = the previously highlighted item, never the previous page.
     if (panel) toggleDoctor();
-    else NAV.back();
+    else popTrail();
   }
 }
 
@@ -627,5 +679,6 @@ function diagnose() {
   };
 }
 window.__galaxyGamepadApi = { S, SELECTORS, REGIONS, $one, $all, refreshItems,
-                              wheelFor, pollStates, update, boot, diagnose, activePad, NAV, cycleRegion };
+                              wheelFor, pollStates, update, boot, diagnose, activePad, NAV, cycleRegion,
+                              collect, popTrail, pushTrail, FOCUSABLE };
 })();

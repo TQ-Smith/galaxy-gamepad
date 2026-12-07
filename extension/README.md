@@ -32,7 +32,7 @@ thing is testable without hardware.
 | LB / RB | `Q` / `E` | previous / next panel |
 | LT / RT | `U` / `O` | previous / next panel (same as the bumpers) |
 | A | `J` | activate — a real click on the focused element |
-| B | `K` | back — closes our overlay if open, otherwise browser back |
+| B | `K` | back to the previously highlighted item (never leaves the page) |
 | X (hold) | `L` | open the panel's radial menu; release on a slice to run it |
 | Y | `I` | expand / peek the focused item in place |
 | Guide (centre) | `G` | go to the Galaxy home page |
@@ -48,17 +48,30 @@ While the caret is in a Galaxy input or textarea the pad layer ignores the
 keyboard entirely, so typing a tool parameter works normally. `Esc` hands
 control back.
 
-### Regions
+### Panels
 
-`LB`/`RB` cycle the four parts of the Galaxy page. Regions with nothing
-focusable on the current route are skipped automatically.
+`LB`/`RB` or `LT`/`RT` cycle the five panels, one press per panel — a panel
+with nothing focusable is still entered and announced rather than skipped.
 
-| Region | What it navigates |
+| Panel | What it navigates |
 |---|---|
-| History | dataset items in the current history (`[data-hid]`) |
-| Center | inputs, selects and buttons of the tool form or workflow run form |
-| Tools | the tool panel's search box and tool links |
+| History | dataset items (`[data-hid]`) **and** the panel's own buttons |
+| Center | the tool form or workflow run form |
+| Tools | the search box, section headers and every tool link |
 | Activity | the left activity bar |
+| Page | the whole document — a last resort that always has something |
+
+Within a panel the pad walks **every interactive element** it contains — links,
+buttons, inputs, selects, `role="button"`, `summary`, anything with a real
+tabindex — in reading order. Nothing is enumerated by hand, so a tool section
+you expand, a form that loads late, or a Galaxy release that renames a class
+all stay navigable without editing a selector.
+
+### Going back
+
+`B` moves the highlight to where it was last, across panels, walking the trail
+backwards as far as you like. It never navigates the browser. Items that have
+since left the page are skipped.
 
 ### Radial menus
 

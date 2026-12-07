@@ -123,6 +123,10 @@ const tap = (c, n = 2) => { press(c); tick(n); release(c); tick(1); };
 const hud = () => api.S && dom.window.document.getElementById('galaxy-gamepad-overlay')
   .shadowRoot.querySelector('.hud').textContent;
 
+// Tests that drive panels directly must hand the next test a known state.
+const restore = () => { api.S.region = 0; api.S.index = 0; api.S.trail.length = 0;
+                        api.refreshItems(false); };
+
 const T = [];
 const test = (name, fn) => { try { fn(); T.push(['ok', name]); }
                              catch (e) { T.push(['FAIL', name + ' :: ' + e.message]); } };
@@ -135,16 +139,21 @@ test('overlay is injected into a shadow root', () => {
   assert.ok(host.shadowRoot.querySelector('.hud'), 'no HUD');
 });
 
-test('boots into the history region with real items', () => {
+test('boots into the history region with dataset items and its buttons', () => {
   assert.equal(api.REGIONS[api.S.region].key, 'history');
-  assert.ok(api.S.items.length >= 3, `found ${api.S.items.length} items`);
-  assert.ok(api.S.items.every((el) => el.hasAttribute('data-hid')));
+  const hids = [...document.querySelectorAll('[data-hid]')];
+  assert.ok(hids.every((el) => api.S.items.includes(el)), 'dataset items missing');
+  // the panel's own controls must be reachable too, not just the datasets
+  assert.ok(api.S.items.includes(document.querySelector('[data-description="history options"]')),
+            'history options button not reachable');
 });
 
-test('HUD names the region and the focused target', () => {
+test('HUD names the panel, the position and the focused target', () => {
   const h = hud();
   assert.match(h, /HISTORY/);
-  assert.match(h, /1\/3/);
+  assert.match(h, new RegExp(`1/${api.S.items.length}\\b`), `HUD read: ${h}`);
+  assert.ok(api.S.items.length > 3, 'panel buttons should be reachable too');
+  assert.match(h, /SRR1039509_R1/, `focused item not named: ${h}`);
 });
 
 test('left stick moves focus and draws the ring', () => {
@@ -158,8 +167,72 @@ test('left stick moves focus and draws the ring', () => {
 
 test('A clicks the focused history item (a real DOM click)', () => {
   clicks.length = 0;
+  api.S.index = api.S.items.indexOf(document.querySelector('[data-hid="2"]'));
+  assert.ok(api.S.index >= 0, 'dataset 2 not in the item list');
   tap('KeyJ');
   assert.deepEqual(clicks, ['2'], `clicked ${JSON.stringify(clicks)}`);
+});
+
+test('B returns to the previously highlighted item, not the previous page', () => {
+  const nav = [];
+  const realBack = api.NAV.back;
+  api.NAV.back = () => nav.push('page-back');
+  api.S.index = api.S.items.indexOf(document.querySelector('[data-hid="3"]'));
+  const was = api.S.items[api.S.index];
+  press('KeyS'); tick(2); release('KeyS'); tick(1);       // move the highlight
+  assert.notEqual(api.S.items[api.S.index], was, 'focus did not move');
+  tap('KeyK');                                             // B
+  assert.equal(api.S.items[api.S.index], was, 'B did not restore the last item');
+  assert.deepEqual(nav, [], 'B navigated the browser');
+  api.NAV.back = realBack;
+});
+
+test('B crosses back into the panel it came from', () => {
+  api.S.trail.length = 0;
+  api.S.region = 0; api.refreshItems(false);
+  api.S.index = api.S.items.indexOf(document.querySelector('[data-hid="1"]'));
+  const was = api.S.items[api.S.index];
+  tap('KeyE');                                             // RB -> next panel
+  assert.notEqual(api.REGIONS[api.S.region].key, 'history');
+  tap('KeyK');                                             // B
+  assert.equal(api.REGIONS[api.S.region].key, 'history', 'panel not restored');
+  assert.equal(api.S.items[api.S.index], was, 'item not restored');
+});
+
+test('the tool panel lists its tools and search box', () => {
+  api.S.region = api.REGIONS.findIndex((r) => r.key === 'tools');
+  api.refreshItems(false);
+  const names = api.S.items.map((e) => e.textContent.trim() || e.tagName);
+  assert.ok(names.includes('FastQC'), `tools found: ${JSON.stringify(names)}`);
+  assert.ok(names.includes('Cutadapt'), `tools found: ${JSON.stringify(names)}`);
+  assert.ok(api.S.items.some((e) => e.tagName === 'INPUT'), 'search box not reachable');
+  clicks.length = 0;
+  api.S.index = names.indexOf('FastQC');
+  tap('KeyJ');
+  assert.deepEqual(clicks, ['A'], `clicked ${JSON.stringify(clicks)}`);
+  restore();
+});
+
+test('items revealed after load become navigable', () => {
+  // A tool section expanding, or a panel loading late, must not need a reload.
+  api.S.region = api.REGIONS.findIndex((r) => r.key === 'tools');
+  api.refreshItems(false);
+  const panel = document.querySelector('[data-description="panel toolbox"]');
+  const extra = document.createElement('a');
+  extra.href = '/tool_runner?tool_id=multiqc';
+  extra.textContent = 'MultiQC';
+  panel.appendChild(extra);
+  api.refreshItems(true);
+  assert.ok(api.S.items.includes(extra), 'newly revealed tool not picked up');
+  extra.remove();
+  restore();
+});
+
+test('a last-resort Page panel covers the whole document', () => {
+  const i = api.REGIONS.findIndex((r) => r.key === 'page');
+  assert.ok(i >= 0, 'no Page panel');
+  const items = api.collect(api.REGIONS[i]);
+  assert.ok(items.length >= 10, `Page panel found only ${items.length} items`);
 });
 
 test('radial menu routes a slice to the matching data-description target', () => {
@@ -280,15 +353,6 @@ test('a pad at a non-zero slot is found and reported', () => {
   assert.equal(d.usingPadIndex, 2, `padIndex=${d.usingPadIndex}`);
   assert.equal(d.overlayInPage, true);
   assert.match(d.verdict, /should be working/);
-});
-
-test('B goes back rather than swallowing the press', () => {
-  const calls = [];
-  const realBack = api.NAV.back;
-  api.NAV.back = () => calls.push('back');
-  tap('KeyK');
-  assert.deepEqual(calls, ['back'], 'B did not navigate back');
-  api.NAV.back = realBack;
 });
 
 test('the guide button goes to the Galaxy home page', () => {
