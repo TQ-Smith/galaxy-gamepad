@@ -27,8 +27,9 @@ thing is testable without hardware.
 
 | Pad | Keyboard | Action |
 |---|---|---|
-| Left stick ▲▼ / D-pad | `W` `S` | move focus within the current panel |
-| Left stick | `WASD` | choose a radial-menu slice while `X` is held |
+| Left stick / D-pad | `WASD` | move the highlight ▲▼◀▶ to the nearest item in that direction |
+| Right stick | arrow keys | scroll the panel (the highlight stays put) |
+| Left stick / D-pad | `WASD` | choose a radial-menu slice while `X` is held |
 | LB / RB | `Q` / `E` | previous / next panel |
 | LT / RT | `U` / `O` | previous / next panel (same as the bumpers) |
 | A | `J` | activate — a real click on the focused element |
@@ -60,6 +61,12 @@ with nothing focusable is still entered and announced rather than skipped.
 | Tools | the search box, section headers and every tool link |
 | Activity | the left activity bar |
 | Page | the whole document — a last resort that always has something |
+
+The D-pad and the left stick are the same control — both move the highlight to
+the nearest item in the pressed direction, chosen by screen geometry rather
+than document order, so ◀▶ reaches what is visually beside you. The right stick
+drives the panel's scrollbar instead, with an analog response: gentle near
+centre, fast at full deflection.
 
 Within a panel the pad walks **every interactive element** it contains — links,
 buttons, inputs, selects, `role="button"`, `summary`, anything with a real

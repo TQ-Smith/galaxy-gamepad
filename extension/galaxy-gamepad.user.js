@@ -116,6 +116,7 @@ const byPosition = (a, b) => {
 const S = {
   region: 0, index: 0, items: [], wheel: null, doctor: false, help: false,
   toast: null, padName: null, states: new Map(), historyId: null, trail: [],
+  scrollers: {},
   pollMs: 30000, lastPoll: 0, haptics: true, enabled: true,
 };
 
@@ -302,7 +303,7 @@ function paintRing() {
   ring.style.width = (r.width + 6) + 'px'; ring.style.height = (r.height + 6) + 'px';
 }
 
-const HUD_KEYS = [['LS', 'move'], ['A', 'activate'], ['B', 'back to last'], ['X', 'wheel+LS'],
+const HUD_KEYS = [['LS', 'move ↕↔'], ['RS', 'scroll'], ['A', 'activate'], ['B', 'back to last'], ['X', 'wheel+LS'],
                   ['Y', 'expand'], ['LB/RB/LT/RT', 'panel'], ['Guide', 'home'],
                   ['View', 'doctor']];
 function paintHud() {
@@ -387,12 +388,43 @@ function popTrail() {
   return false;
 }
 
-function move(d) {
+// Pick the nearest item in a compass direction rather than the next one in a
+// flat list: pressing right should land on what is visually to the right.
+// Distance along the axis dominates, with a penalty for drifting sideways.
+function nearestInDirection(dir) {
+  const cur = S.items[S.index];
+  if (!cur) return -1;
+  const a = cur.getBoundingClientRect();
+  const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  const vertical = dir === 'up' || dir === 'down';
+  const sign = (dir === 'down' || dir === 'right') ? 1 : -1;
+  let best = -1, bestScore = Infinity;
+  for (let i = 0; i < S.items.length; i++) {
+    if (i === S.index) continue;
+    const r = S.items[i].getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const along = (vertical ? cy - ay : cx - ax) * sign;
+    if (along <= 1) continue;                       // must actually advance
+    const perp = vertical ? Math.abs(cx - ax) : Math.abs(cy - ay);
+    const score = along + perp * 2;
+    if (score < bestScore) { bestScore = score; best = i; }
+  }
+  return best;
+}
+
+function moveDir(dir) {
   if (!S.items.length) return;
+  let next = nearestInDirection(dir);
+  if (next < 0 && (dir === 'up' || dir === 'down')) {
+    // Nothing geometrically above/below (overlapping rows, odd layouts): fall
+    // back to list order so a panel can always be traversed end to end.
+    next = (S.index + (dir === 'down' ? 1 : -1) + S.items.length) % S.items.length;
+  }
+  if (next < 0) { rumble('nudge'); return; }        // edge of the panel
   pushTrail();
-  S.index = (S.index + d + S.items.length) % S.items.length;
+  S.index = next;
   const t = S.items[S.index];
-  if (t.scrollIntoView) t.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (t && t.scrollIntoView) t.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   rumble('nudge');
 }
 function cycleRegion(d) {
@@ -425,6 +457,50 @@ function clickTarget(key, label) {
   t.scrollIntoView && t.scrollIntoView({ block: 'nearest' });
   activate(t);
   toast(label || key);
+  return true;
+}
+
+// ---------------------------------------------------------------- scrolling
+const SCROLL_MAX = 26;                 // px per frame at full stick deflection
+
+function scrolls(el) {
+  if (!el || !el.scrollHeight) return false;
+  const st = getComputedStyle ? getComputedStyle(el) : null;
+  const flow = st ? st.overflowY + ' ' + st.overflowX : 'auto';
+  return /auto|scroll|overlay/.test(flow) &&
+         (el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2);
+}
+
+// Resolved per panel and cached: finding the scrolling box means walking the
+// subtree, which is too costly to repeat every frame.
+function scroller() {
+  const reg = REGIONS[S.region];
+  const cached = S.scrollers[S.region];
+  if (cached && cached.isConnected && scrolls(cached)) return cached;
+  const root = reg.root ? $one(reg.root) : document.scrollingElement;
+  let found = null;
+  if (root) {
+    found = scrolls(root) ? root
+          : [...root.querySelectorAll('*')].find(scrolls) || null;
+  }
+  found = found || document.scrollingElement || document.documentElement;
+  S.scrollers[S.region] = found;
+  return found;
+}
+
+// Analog: a squared response gives fine control near centre and fast travel at
+// full deflection.
+function scrollBy(ax) {
+  const curve = (v) => {
+    const m = (Math.abs(v) - DEADZONE) / (1 - DEADZONE);
+    return Math.sign(v) * m * m * SCROLL_MAX;
+  };
+  const y = dz(ax.ry), x = dz(ax.rx);
+  if (!y && !x) return false;
+  const el = scroller();
+  if (!el) return false;
+  if (y) el.scrollTop += curve(y);
+  if (x) el.scrollLeft += curve(x);
   return true;
 }
 
@@ -598,12 +674,14 @@ function update(now) {
 
   if (down.RB || down.RT) cycleRegion(1);
   if (down.LB || down.LT) cycleRegion(-1);
+  if (down.RB || down.LB || down.RT || down.LT) S.scrollers = {};
   if (down.HOME) { NAV.go(location.origin + '/'); return; }
 
   const v = axisStep('ly', ax.ly, now);
-  if (v) move(v);
+  if (v) moveDir(v > 0 ? 'down' : 'up');
   const hstep = axisStep('lx', ax.lx, now);
-  if (hstep) cycleRegion(hstep);
+  if (hstep) moveDir(hstep > 0 ? 'right' : 'left');
+  scrollBy(ax);                                  // right stick = scrollbar
 
   if (down.A) activate();
   if (down.Y) {                                  // peek / expand in place
@@ -680,5 +758,6 @@ function diagnose() {
 }
 window.__galaxyGamepadApi = { S, SELECTORS, REGIONS, $one, $all, refreshItems,
                               wheelFor, pollStates, update, boot, diagnose, activePad, NAV, cycleRegion,
-                              collect, popTrail, pushTrail, FOCUSABLE };
+                              collect, popTrail, pushTrail, FOCUSABLE,
+                              moveDir, nearestInDirection, scroller, scrollBy };
 })();

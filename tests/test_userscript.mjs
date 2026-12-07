@@ -31,7 +31,7 @@ const HTML = `<!doctype html><html><body>
   <button data-description="run tool button">Run Tool</button>
   <button data-description="execute workflow button">Run workflow</button>
 </div>
-<section id="right">
+<section id="right" style="overflow-y: auto">
   <button data-description="history options">History options</button>
   <button data-description="create new history">New history</button>
   <button data-description="switch to another history">Switch</button>
@@ -59,7 +59,11 @@ const { document } = window;
 // visibility filter and geometric sort have something real to work with.
 let seq = 0;
 const rects = new WeakMap();
+const forced = new Map();              // explicit geometry for layout tests
 window.Element.prototype.getBoundingClientRect = function () {
+  const f = forced.get(this);
+  if (f) return { ...f, bottom: f.top + f.height, right: f.left + f.width,
+                  x: f.left, y: f.top };
   if (!rects.has(this)) rects.set(this, seq++);
   const i = rects.get(this);
   return { top: i * 30, left: 10, bottom: i * 30 + 24, right: 210,
@@ -387,6 +391,108 @@ test('an empty panel can still be left', () => {
   assert.equal(api.S.region, start, 'did not return after a full cycle');
   right.innerHTML = stash;
   tick(2);
+});
+
+test('left and right move to the neighbour in that direction', () => {
+  // A 2x2 grid of buttons laid out explicitly, since jsdom has no layout.
+  const grid = document.createElement('div');
+  grid.id = 'grid';
+  grid.innerHTML = ['tl', 'tr', 'bl', 'br']
+    .map((n) => `<button data-description="${n}">${n}</button>`).join('');
+  document.getElementById('center').appendChild(grid);
+  const at = (sel, left, top) =>
+    forced.set(document.querySelector(sel), { left, top, width: 80, height: 40 });
+  at('[data-description="tl"]', 0, 0);
+  at('[data-description="tr"]', 200, 0);
+  at('[data-description="bl"]', 0, 200);
+  at('[data-description="br"]', 200, 200);
+
+  api.S.region = api.REGIONS.findIndex((r) => r.key === 'center');
+  api.refreshItems(false);
+  const name = () => api.S.items[api.S.index].getAttribute('data-description');
+  api.S.index = api.S.items.indexOf(document.querySelector('[data-description="tl"]'));
+
+  api.moveDir('right'); assert.equal(name(), 'tr', 'right did not go right');
+  api.moveDir('down');  assert.equal(name(), 'br', 'down did not go down');
+  api.moveDir('left');  assert.equal(name(), 'bl', 'left did not go left');
+  api.moveDir('up');    assert.equal(name(), 'tl', 'up did not go up');
+  // nothing further left: stay put rather than wrapping somewhere surprising
+  api.moveDir('left');  assert.equal(name(), 'tl', 'left wrapped unexpectedly');
+
+  grid.remove();
+  forced.clear();
+  restore();
+});
+
+test('the left stick drives direction, not panel cycling', () => {
+  restore();
+  const before = api.S.region;
+  press('KeyD'); tick(2); release('KeyD'); tick(1);
+  assert.equal(api.S.region, before, 'horizontal stick changed panel');
+});
+
+test('the right stick scrolls the panel', () => {
+  restore();
+  const panel = document.getElementById('right');
+  Object.defineProperty(panel, 'scrollHeight', { value: 2000, configurable: true });
+  Object.defineProperty(panel, 'clientHeight', { value: 400, configurable: true });
+  panel.scrollTop = 0;
+  assert.equal(api.scroller(), panel, 'did not find the scrolling panel');
+
+  press('ArrowDown'); tick(4); release('ArrowDown'); tick(1);
+  assert.ok(panel.scrollTop > 0, `scrollTop stayed at ${panel.scrollTop}`);
+  const down = panel.scrollTop;
+  press('ArrowUp'); tick(4); release('ArrowUp'); tick(1);
+  assert.ok(panel.scrollTop < down, 'up did not scroll back');
+});
+
+test('scrolling does not move the highlight', () => {
+  restore();
+  const before = api.S.items[api.S.index];
+  press('ArrowDown'); tick(4); release('ArrowDown'); tick(1);
+  assert.equal(api.S.items[api.S.index], before, 'the right stick moved focus');
+});
+
+test('the d-pad and the left stick produce identical movement', () => {
+  // Same 2x2 grid, driven twice: once with the stick, once with the d-pad.
+  const grid = document.createElement('div');
+  grid.id = 'grid2';
+  grid.innerHTML = ['tl', 'tr', 'bl', 'br']
+    .map((n) => `<button data-description="${n}">${n}</button>`).join('');
+  document.getElementById('center').appendChild(grid);
+  const at = (sel, left, top) =>
+    forced.set(document.querySelector(sel), { left, top, width: 80, height: 40 });
+  at('[data-description="tl"]', 0, 0);
+  at('[data-description="tr"]', 200, 0);
+  at('[data-description="bl"]', 0, 200);
+  at('[data-description="br"]', 200, 200);
+
+  const centre = api.REGIONS.findIndex((r) => r.key === 'center');
+  const name = () => api.S.items[api.S.index].getAttribute('data-description');
+  const start = () => {
+    api.S.region = centre; api.refreshItems(false); api.S.trail.length = 0;
+    api.S.index = api.S.items.indexOf(document.querySelector('[data-description="tl"]'));
+  };
+
+  start();
+  const viaStick = [];
+  for (const k of ['KeyD', 'KeyS', 'KeyA', 'KeyW']) {
+    press(k); tick(2); release(k); tick(1); viaStick.push(name());
+  }
+
+  start();
+  const viaDpad = [];
+  const DPAD = { right: 15, down: 13, left: 14, up: 12 };
+  for (const dir of ['right', 'down', 'left', 'up']) {
+    gamepad.buttons[DPAD[dir]].pressed = true; tick(2);
+    gamepad.buttons[DPAD[dir]].pressed = false; tick(1);
+    viaDpad.push(name());
+  }
+
+  assert.deepEqual(viaDpad, viaStick, 'd-pad and stick diverged');
+  assert.deepEqual(viaStick, ['tr', 'br', 'bl', 'tl'], `stick path: ${viaStick}`);
+
+  grid.remove(); forced.clear(); restore();
 });
 
 // --------------------------------------------------------------- report
